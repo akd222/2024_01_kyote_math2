@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>共通テスト2024 数学IA 第2問[1] 図＋面積グラフ 連動シミュレーション</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 16px; }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+    canvas { border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+    .panel { min-width: 300px; max-width: 560px; }
+    .panel > * { margin: 8px 0; }
+    .kpi { padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px; background: #fafafa; }
+    .kpi b { font-size: 1.05em; }
+    input[type="range"] { width: 100%; }
+    button { padding: 8px 12px; border-radius: 10px; border: 1px solid #ccc; background: #f7f7f7; cursor: pointer; }
+    button:active { transform: translateY(1px); }
+    .small { color: #555; font-size: 0.92em; line-height: 1.45; }
+    code { background:#f3f3f3; padding: 0 6px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h2>共通テスト2024 数学IA 第2問〔1〕 図と面積グラフの連動シミュレーション</h2>
+
+  <div class="row">
+    <canvas id="cvGeom" width="720" height="520"></canvas>
+    <canvas id="cvGraph" width="520" height="520"></canvas>
+
+    <div class="panel">
+      <div class="kpi">
+        <div>時刻 <b id="tText">0.00</b> s（0 ≤ t ≤ 6）</div>
+        <div>点P = (<b id="pText">0.00, 0.00</b>)</div>
+        <div>点Q = (<b id="qText">0.00, 6.00</b>)</div>
+        <div>面積 S(△PBQ) = <b id="sText">0.00</b></div>
+      </div>
+
+      <div>
+        <input id="slider" type="range" min="0" max="600" value="0" />
+      </div>
+
+      <div class="row" style="gap:10px;">
+        <button id="play">▶ 再生</button>
+        <button id="pause">⏸ 停止</button>
+        <button id="reset">↺ リセット</button>
+      </div>
+
+      <div class="small">
+        <div><b>固定点</b>：O(0,0), A(6,0), B(4,6), C(0,6)</div>
+        <div><b>移動</b>：Pはx軸上をO→Aへ秒速1、Qはy軸上をC→O→Cへ秒速2（t=3で折り返し）</div>
+        <div>右のグラフは <code>S(t)</code> を 0≤t≤6 で描画し、現在時刻の点がハイライトされます。</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ====== 問題設定（座標） ======
+  const O = {x:0, y:0};
+  const A = {x:6, y:0};
+  const B = {x:4, y:6};
+  const C = {x:0, y:6};
+
+  // ====== Canvas ======
+  const cvGeom = document.getElementById("cvGeom");
+  const gctx = cvGeom.getContext("2d");
+
+  const cvGraph = document.getElementById("cvGraph");
+  const cctx = cvGraph.getContext("2d");
+
+  // ====== 表示スケール（幾何） ======
+  const padG = 70;
+  const world = { xmin: -0.8, xmax: 6.8, ymin: -0.8, ymax: 6.8 };
+
+  function toGeomCanvas(pt){
+    const w = cvGeom.width - 2*padG;
+    const h = cvGeom.height - 2*padG;
+    const sx = w / (world.xmax - world.xmin);
+    const sy = h / (world.ymax - world.ymin);
+    return {
+      x: padG + (pt.x - world.xmin) * sx,
+      y: padG + (world.ymax - pt.y) * sy,
+    };
+  }
+
+  // ====== P, Q ======
+  function Pof(t){
+    return {x: t, y: 0};
+  }
+  function Qof(t){
+    if (t <= 3) return {x: 0, y: 6 - 2*t};
+    return {x: 0, y: 2*t - 6};
+  }
+
+  // ====== 面積 ======
+  function triArea(P, Q, R){
+    const vx = Q.x - P.x, vy = Q.y - P.y;
+    const wx = R.x - P.x, wy = R.y - P.y;
+    return Math.abs(vx*wy - vy*wx) / 2;
+  }
+  function Sof(t){
+    const P = Pof(t);
+    const Q = Qof(t);
+    return triArea(P,B,Q);
+  }
+
+  // ====== 幾何描画ユーティリティ ======
+  function geomLine(p, q, width=2){
+    const P = toGeomCanvas(p), Q = toGeomCanvas(q);
+    gctx.lineWidth = width;
+    gctx.beginPath();
+    gctx.moveTo(P.x, P.y);
+    gctx.lineTo(Q.x, Q.y);
+    gctx.stroke();
+  }
+  function geomPoint(p, r=5){
+    const P = toGeomCanvas(p);
+    gctx.beginPath();
+    gctx.arc(P.x, P.y, r, 0, Math.PI*2);
+    gctx.fill();
+  }
+  function geomText(p, str, dx=10, dy=-10){
+    const P = toGeomCanvas(p);
+    gctx.fillText(str, P.x + dx, P.y + dy);
+  }
+  function geomPolyFill(points, alpha=0.18){
+    gctx.save();
+    gctx.globalAlpha = alpha;
+    gctx.beginPath();
+    const p0 = toGeomCanvas(points[0]);
+    gctx.moveTo(p0.x, p0.y);
+    for (let i=1; i<points.length; i++){
+      const pi = toGeomCanvas(points[i]);
+      gctx.lineTo(pi.x, pi.y);
+    }
+    gctx.closePath();
+    gctx.fill();
+    gctx.restore();
+  }
+  function geomPolyStroke(points, width=2){
+    gctx.lineWidth = width;
+    gctx.beginPath();
+    const p0 = toGeomCanvas(points[0]);
+    gctx.moveTo(p0.x, p0.y);
+    for (let i=1; i<points.length; i++){
+      const pi = toGeomCanvas(points[i]);
+      gctx.lineTo(pi.x, pi.y);
+    }
+    gctx.closePath();
+    gctx.stroke();
+  }
+
+  function drawGeomAxes(){
+    gctx.save();
+    gctx.strokeStyle = "#ddd";
+    gctx.fillStyle = "#777";
+    gctx.lineWidth = 1;
+    gctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
+
+    // x軸 y=0
+    geomLine({x: world.xmin, y:0}, {x: world.xmax, y:0}, 1);
+    // y軸 x=0
+    geomLine({x:0, y: world.ymin}, {x:0, y: world.ymax}, 1);
+
+    for (let k=0; k<=6; k++){
+      const px = toGeomCanvas({x:k, y:0});
+      gctx.beginPath(); gctx.moveTo(px.x, px.y-4); gctx.lineTo(px.x, px.y+4); gctx.stroke();
+      gctx.fillText(String(k), px.x-3, px.y+18);
+
+      const py = toGeomCanvas({x:0, y:k});
+      gctx.beginPath(); gctx.moveTo(py.x-4, py.y); gctx.lineTo(py.x+4, py.y); gctx.stroke();
+      if (k !== 0) gctx.fillText(String(k), py.x-18, py.y+4);
+    }
+    gctx.restore();
+  }
+
+  // ====== グラフ設定 ======
+  const padC = 60;
+  const tMin = 0, tMax = 6;
+
+  // S最大値をサンプルで見積もる（表示範囲決め）
+  function estimateSmax(){
+    let mx = 0;
+    for (let i=0; i<=600; i++){
+      const t = i/100;
+      const s = Sof(t);
+      if (s > mx) mx = s;
+    }
+    return mx;
+  }
+  const Smax = estimateSmax();     // だいたい 18 あたり
+  const yMin = 0;
+  const yMax = Math.ceil(Smax * 1.05 * 2) / 2; // 0.5刻みで少し余裕
+
+  function toGraphCanvas(t, s){
+    const w = cvGraph.width - 2*padC;
+    const h = cvGraph.height - 2*padC;
+    const x = padC + (t - tMin) * (w / (tMax - tMin));
+    const y = padC + (yMax - s) * (h / (yMax - yMin));
+    return {x, y};
+  }
+
+  function drawGraphAxes(){
+    cctx.save();
+    cctx.clearRect(0,0,cvGraph.width,cvGraph.height);
+
+    // 枠
+    cctx.strokeStyle = "#ddd";
+    cctx.lineWidth = 1;
+    cctx.strokeRect(padC, padC, cvGraph.width-2*padC, cvGraph.height-2*padC);
+
+    // 目盛
+    cctx.fillStyle = "#777";
+    cctx.strokeStyle = "#eee";
+    cctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
+
+    // x目盛 t=0..6
+    for (let k=0; k<=6; k++){
+      const p = toGraphCanvas(k, 0);
+      // グリッド
+      cctx.beginPath();
+      cctx.moveTo(p.x, padC);
+      cctx.lineTo(p.x, cvGraph.height-padC);
+      cctx.stroke();
+      // ラベル
+      cctx.fillText(String(k), p.x-3, cvGraph.height-padC+18);
+    }
+
+    // y目盛（0, 2, 4, ...）
+    const step = (yMax <= 12) ? 1 : 2;
+    for (let v=yMin; v<=yMax+1e-9; v+=step){
+      const p = toGraphCanvas(0, v);
+      cctx.beginPath();
+      cctx.moveTo(padC, p.y);
+      cctx.lineTo(cvGraph.width-padC, p.y);
+      cctx.stroke();
+      cctx.fillText(String(v), padC-30, p.y+4);
+    }
+
+    // 軸ラベル
+    cctx.fillStyle = "#111";
+    cctx.font = "14px system-ui, -apple-system, Segoe UI, sans-serif";
+    cctx.fillText("t", cvGraph.width-padC+10, cvGraph.height-padC+4);
+    cctx.fillText("S", padC-12, padC-12);
+
+    // タイトル
+    cctx.font = "15px system-ui, -apple-system, Segoe UI, sans-serif";
+    cctx.fillText("面積 S(t) のグラフ", padC, 28);
+
+    cctx.restore();
+  }
+
+  // グラフ曲線を描く（サンプル点を折れ線）
+  function drawGraphCurve(){
+    cctx.save();
+    cctx.strokeStyle = "#0077ff";
+    cctx.lineWidth = 2;
+
+    cctx.beginPath();
+    for (let i=0; i<=600; i++){
+      const t = i/100;
+      const s = Sof(t);
+      const p = toGraphCanvas(t, s);
+      if (i === 0) cctx.moveTo(p.x, p.y);
+      else cctx.lineTo(p.x, p.y);
+    }
+    cctx.stroke();
+    cctx.restore();
+  }
+
+  // 現在時刻の縦線 + 点
+  function drawGraphMarker(t){
+    const s = Sof(t);
+    const p = toGraphCanvas(t, s);
+
+    cctx.save();
+
+    // 縦線
+    cctx.strokeStyle = "#d40000";
+    cctx.lineWidth = 1.5;
+    cctx.beginPath();
+    cctx.moveTo(p.x, padC);
+    cctx.lineTo(p.x, cvGraph.height-padC);
+    cctx.stroke();
+
+    // 点
+    cctx.fillStyle = "#d40000";
+    cctx.beginPath();
+    cctx.arc(p.x, p.y, 5.5, 0, Math.PI*2);
+    cctx.fill();
+
+    // 値表示
+    cctx.fillStyle = "#111";
+    cctx.font = "13px system-ui, -apple-system, Segoe UI, sans-serif";
+    const label = `t=${t.toFixed(2)}, S=${s.toFixed(2)}`;
+    cctx.fillText(label, padC, cvGraph.height - 18);
+
+    cctx.restore();
+  }
+
+  // ====== メイン描画 ======
+  function render(t){
+    // --- 幾何 ---
+    gctx.clearRect(0,0,cvGeom.width,cvGeom.height);
+    drawGeomAxes();
+
+    const P = Pof(t);
+    const Q = Qof(t);
+
+    // OABC
+    gctx.strokeStyle = "#111";
+    gctx.fillStyle = "#111";
+    geomPolyStroke([O,A,B,C], 2);
+
+    // △PBQ
+    gctx.fillStyle = "#0077ff";
+    geomPolyFill([P,B,Q], 0.16);
+    gctx.strokeStyle = "#0077ff";
+    geomPolyStroke([P,B,Q], 2);
+
+    // 補助線
+    gctx.strokeStyle = "#0077ff";
+    geomLine(P,B,2);
+    geomLine(B,Q,2);
+    geomLine(P,Q,2);
+
+    // 点
+    gctx.fillStyle = "#111";
+    geomPoint(O,4); geomPoint(A,4); geomPoint(B,4); geomPoint(C,4);
+
+    gctx.fillStyle = "#d40000";
+    geomPoint(P,6);
+    geomPoint(Q,6);
+
+    // ラベル
+    gctx.fillStyle = "#111";
+    gctx.font = "14px system-ui, -apple-system, Segoe UI, sans-serif";
+    geomText(O,"O(0,0)", 8, 16);
+    geomText(A,"A(6,0)", 8, 16);
+    geomText(B,"B(4,6)", 8, -8);
+    geomText(C,"C(0,6)", -52, -8);
+
+    gctx.fillStyle = "#d40000";
+    geomText(P, "P", 10, 16);
+    geomText(Q, "Q", -20, -10);
+
+    // --- KPI ---
+    const S = Sof(t);
+    document.getElementById("tText").textContent = t.toFixed(2);
+    document.getElementById("pText").textContent = `${P.x.toFixed(2)}, ${P.y.toFixed(2)}`;
+    document.getElementById("qText").textContent = `${Q.x.toFixed(2)}, ${Q.y.toFixed(2)}`;
+    document.getElementById("sText").textContent = S.toFixed(2);
+
+    // --- グラフ ---
+    drawGraphAxes();
+    drawGraphCurve();
+    drawGraphMarker(t);
+  }
+
+  // 初回：グラフ用の軸・曲線は毎回描き直しても軽いが、描画品質の一貫性のため毎回描画
+  const slider = document.getElementById("slider");
+  let t = 0;
+  let playing = false;
+  let last = null;
+
+  function setTFromSlider(){
+    t = Number(slider.value) / 100; // 0..6
+    render(t);
+  }
+
+  slider.addEventListener("input", () => {
+    playing = false;
+    last = null;
+    setTFromSlider();
+  });
+
+  document.getElementById("play").addEventListener("click", () => {
+    playing = true;
+    last = null;
+    requestAnimationFrame(tick);
+  });
+
+  document.getElementById("pause").addEventListener("click", () => {
+    playing = false;
+    last = null;
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    playing = false;
+    last = null;
+    slider.value = "0";
+    setTFromSlider();
+  });
+
+  function tick(ts){
+    if (!playing) return;
+    if (last == null) last = ts;
+    const dt = (ts - last) / 1000;
+    last = ts;
+
+    const speed = 1.0; // 再生速度
+    t += dt * speed;
+
+    if (t >= 6){
+      t = 6;
+      playing = false;
+      last = null;
+    }
+    slider.value = String(Math.round(t * 100));
+    render(t);
+    requestAnimationFrame(tick);
+  }
+
+  // 初期描画
+  render(0);
+})();
+</script>
+</body>
+</html>
